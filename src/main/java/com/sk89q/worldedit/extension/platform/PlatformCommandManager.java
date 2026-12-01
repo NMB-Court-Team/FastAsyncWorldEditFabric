@@ -118,6 +118,7 @@ import com.sk89q.worldedit.util.formatting.text.format.TextColor;
 import com.sk89q.worldedit.util.logging.DynamicStreamHandler;
 import com.sk89q.worldedit.util.logging.LogFormat;
 import com.sk89q.worldedit.world.World;
+import net.astrorbits.fawe.guard.CommandEditScope;
 import org.apache.logging.log4j.Logger;
 import org.enginehub.piston.Command;
 import org.enginehub.piston.CommandManager;
@@ -520,6 +521,8 @@ public final class PlatformCommandManager {
 
         long start = System.currentTimeMillis();
 
+        CommandEditScope.begin();
+        try {
         try {
             // This is a bit of a hack, since the call method can only throw CommandExceptions
             // everything needs to be wrapped at least once. Which means to handle all WorldEdit
@@ -591,6 +594,9 @@ public final class PlatformCommandManager {
         }
 
         event.setCancelled(true);
+        } finally {
+            CommandEditScope.end(actor);
+        }
     }
 
     private MemoizingValueAccess initializeInjectedValues(Arguments arguments, Actor actor) {
