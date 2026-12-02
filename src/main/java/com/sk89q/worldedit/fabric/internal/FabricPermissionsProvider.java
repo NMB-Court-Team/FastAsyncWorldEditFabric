@@ -22,18 +22,21 @@ package com.sk89q.worldedit.fabric.internal;
 import com.sk89q.worldedit.coremc.CoreMcPermissionsProvider;
 import net.minecraft.server.level.ServerPlayer;
 
+import java.util.Set;
+
 /**
  * Fabric 平台的权限检查入口。
  *
- * <p>Fabric Permission API 可用时，把权限查询交给该 API 上注册的处理器；API 不可用，或没有处理器处理
- * 该权限节点时，回退到 {@link CreativeOpPermissionsProvider}，即只放行创造模式玩家与二级 OP。</p>
+ * <p>Fabric Permission API 可用时，把权限查询交给该 API 上注册的处理器。没有处理器给出结果，
+ * 或权限字符串无法映射成标识符时，{@link #hasPermission} 得到 null，回退到
+ * {@link CreativeOpPermissionsProvider}，即只放行创造模式玩家与二级 OP。API 不可用时同样回退。</p>
  *
- * <p>Fabric Permission API 是独立模块，未安装时相关类型不在运行时类路径上，因此本类只在首次执行
- * {@link #hasPermission} 或 {@link #registerPermission} 时，才通过 {@link FabricPermissionApiSupport}
- * 引用其类型；模块可用性在类初始化阶段用 {@link Class#forName} 探测，避免触发
- * {@link NoClassDefFoundError}。</p>
+ * <p>Fabric Permission API 是独立模块，未安装时相关类型不在运行时类路径上。类初始化只用
+ * {@link Class#forName} 探测，不初始化该类型。探测结果为真时，{@link #hasPermission}、
+ * {@link #registerPermission} 和 {@link #registeredPermissions()} 才会引用
+ * {@link FabricPermissionApiSupport}。探测结果为假时这些调用不加载该支持类。</p>
  */
-final class FabricPermissionsProvider implements CoreMcPermissionsProvider {
+public final class FabricPermissionsProvider implements CoreMcPermissionsProvider {
 
     private static final String FABRIC_PERMISSION_NODE_CLASS = "net.fabricmc.fabric.api.permission.v1.PermissionNode";
     private static final boolean FABRIC_PERMISSION_API_AVAILABLE = detectFabricPermissionApi();
@@ -57,6 +60,22 @@ final class FabricPermissionsProvider implements CoreMcPermissionsProvider {
         if (FABRIC_PERMISSION_API_AVAILABLE) {
             FabricPermissionApiSupport.registerPermission(permission);
         }
+    }
+
+    /**
+     * 返回当时已经成功映射并缓存的权限字符串。
+     *
+     * <p>登记和查询都能写入这份缓存，不只是 {@link #registerPermission(String)}。
+     * Fabric Permission API 不存在时返回空集合，不会因此加载该 API 的类型。
+     * 集合是调用当时的副本。</p>
+     *
+     * @return 权限字符串，如 {@code worldedit.region.set}；API 不存在时为空集合
+     */
+    public static Set<String> registeredPermissions() {
+        if (!FABRIC_PERMISSION_API_AVAILABLE) {
+            return Set.of();
+        }
+        return FabricPermissionApiSupport.registeredPermissions();
     }
 
     /**

@@ -28,6 +28,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.HexFormat;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -70,6 +71,18 @@ final class FabricPermissionApiSupport {
      */
     static void registerPermission(String permission) {
         nodeFor(permission);
+    }
+
+    /**
+     * 返回已经成功映射并缓存的权限字符串。
+     *
+     * <p>只包含 {@link #registerPermission(String)} 或查询时能够转换成 {@link Identifier} 的字符串。
+     * 返回的是调用当时的副本，之后新登记的节点不会出现在这份集合里。</p>
+     *
+     * @return 权限字符串副本，如 {@code worldedit.region.set}
+     */
+    public static Set<String> registeredPermissions() {
+        return Set.copyOf(NODES.keySet());
     }
 
     /**
