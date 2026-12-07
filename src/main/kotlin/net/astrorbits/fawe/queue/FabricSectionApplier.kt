@@ -24,7 +24,8 @@ import java.util.BitSet
  * 不走 `LevelChunk.setBlockState`，因此不会对每个方块触发邻居更新、放置回调或形状更新。
  * 高度图、方块实体和天空光来源仍按这个区块里实际改过的方块补齐。
  * 方块状态没变但带有 NBT 时，把标签载入方块实体，不重算高度图和光照。这个状态会带方块实体而实体还不在区块里时，先建一个再载入。
- * 方块的光照属性变了才按这个区块传播一次光照。区段里有方块状态变化，或变更带有 NBT 时，向正在跟踪该区块的玩家发一个区块包：光照没变时立刻发，变了则等光照任务结束后再发。
+ * 光照属性变了的位置在这个区块的方块全部写完后逐个交给光照引擎的 `checkBlock`，天光和方块光由光照线程在之后更新，变亮和变暗都生效。
+ * 区段里有方块状态变化，或变更带有 NBT 时，向正在跟踪该区块的玩家发一个区块包：没有位置需要检查光照时立刻发，有则等这个区块的光照任务结束后再发。
  */
 object FabricSectionApplier {
     private val heightmaps = arrayOf(
@@ -46,7 +47,7 @@ object FabricSectionApplier {
         val chunk = level.getChunk(snapshot.chunkX, snapshot.chunkZ)
         val emptyBefore = HashMap<Int, Boolean>()
         val touchedSections = BitSet()
-        var lightChanged = false
+        val lightChecks = ArrayList<BlockPos>()
         for (change in changes) {
             if (level.isOutsideBuildHeight(change.y)) {
                 continue
@@ -70,7 +71,7 @@ object FabricSectionApplier {
             if (previous != state) {
                 writeSurroundings(chunk, change.x, change.y, change.z, localX, localZ, previous, state)
                 if (LightEngine.hasDifferentLightProperties(previous, state)) {
-                    lightChanged = true
+                    lightChecks.add(BlockPos(change.x, change.y, change.z))
                 }
             }
             if (nbt != null) {
@@ -82,7 +83,7 @@ object FabricSectionApplier {
         }
         updateSectionEmptiness(level, chunk, emptyBefore, touchedSections)
         chunk.markUnsaved()
-        relightAndSend(level, chunk, lightChanged)
+        relightAndSend(level, chunk, lightChecks)
     }
 
     private fun writeSurroundings(
@@ -190,11 +191,21 @@ object FabricSectionApplier {
         }
     }
 
-    private fun relightAndSend(level: ServerLevel, chunk: LevelChunk, lightChanged: Boolean) {
+    /**
+     * 把光照属性变了的位置交给光照引擎，再向正在跟踪这个区块的玩家发送区块包。
+     *
+     * 必须在服务器线程调用，调用时这个区块的变更已经全部写入区段。
+     * 光照计算不在服务器线程上进行：`checkBlock` 只把位置排进光照任务，天光和方块光由光照线程在之后更新。
+     * [lightChecks] 为空时立刻发送区块包。不为空时先请求光照线程开始处理，等这个区块已登记的光照任务结束后再发送，区块包带的是更新后的光照。
+     *
+     * @param level 区块所在的服务器世界。
+     * @param chunk 已经写入变更的区块。
+     * @param lightChecks 这个区块里光照属性发生变化的位置，没有时为空。
+     */
+    private fun relightAndSend(level: ServerLevel, chunk: LevelChunk, lightChecks: List<BlockPos>) {
         val engine = level.chunkSource.lightEngine
-        if (lightChanged) {
-            engine.propagateLightSources(chunk.pos)
-            engine.tryScheduleUpdate()
+        for (position in lightChecks) {
+            engine.checkBlock(position)
         }
         val send = Runnable {
             val packet = ClientboundLevelChunkWithLightPacket(chunk, engine, null, null)
@@ -202,10 +213,11 @@ object FabricSectionApplier {
                 player.connection.send(packet)
             }
         }
-        if (!lightChanged) {
+        if (lightChecks.isEmpty()) {
             send.run()
             return
         }
+        engine.tryScheduleUpdate()
         engine.waitForPendingTasks(chunk.pos.x, chunk.pos.z).whenComplete { _, _ ->
             level.server!!.execute(send)
         }
