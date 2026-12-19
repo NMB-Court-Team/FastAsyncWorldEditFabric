@@ -26,6 +26,7 @@ import java.util.BitSet
  * 方块状态没变但带有 NBT 时，把标签载入方块实体，不重算高度图和光照。这个状态会带方块实体而实体还不在区块里时，先建一个再载入。
  * 光照属性变了的位置在这个区块的方块全部写完后逐个交给光照引擎的 `checkBlock`，天光和方块光由光照线程在之后更新，变亮和变暗都生效。
  * 区段里有方块状态变化，或变更带有 NBT 时，向正在跟踪该区块的玩家发一个区块包：没有位置需要检查光照时立刻发，有则等这个区块的光照任务结束后再发。
+ * 方块状态真的变了的位置写完后交给 [BlockWriteListeners]。
  */
 object FabricSectionApplier {
     private val heightmaps = arrayOf(
@@ -73,6 +74,7 @@ object FabricSectionApplier {
                 if (LightEngine.hasDifferentLightProperties(previous, state)) {
                     lightChecks.add(BlockPos(change.x, change.y, change.z))
                 }
+                BlockWriteListeners.fire(level, change.x, change.y, change.z, state)
             }
             if (nbt != null) {
                 loadBlockEntity(level, chunk, change.x, change.y, change.z, state, nbt)

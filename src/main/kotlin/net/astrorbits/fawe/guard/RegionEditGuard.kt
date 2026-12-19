@@ -74,6 +74,13 @@ object RegionEditGuards {
     fun size(): Int = guards.size
 
     /**
+     * 这个版本是否把实体的生成与删除也交给 [allows]。`7.4.5-fix.4` 起为 true。
+     * 依赖实体闸门的调用方用它判断，不比对版本号。
+     */
+    @JvmStatic
+    fun gatesEntities(): Boolean = true
+
+    /**
      * @param world 正在编辑的世界。
      * @param x 方块世界坐标 X。
      * @param y 方块世界坐标 Y。
