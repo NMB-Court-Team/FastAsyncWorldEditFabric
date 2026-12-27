@@ -548,5 +548,12 @@
     "fastasyncworldedit.pattern.biome.unknown": "Unknown biome {0}.",
     "fastasyncworldedit.pattern.noise.pattern-required": "The noise pattern needs a pattern list.",
     "fastasyncworldedit.pattern.clipboard.empty": "The clipboard is empty.",
-    "fastasyncworldedit.mask.angle.mixed-units": "Angle bounds must both use degrees or both use slopes."
+    "fastasyncworldedit.mask.angle.mixed-units": "Angle bounds must both use degrees or both use slopes.",
+    "fastasyncworldedit.async.started": "FastAsyncWorldEdit: Large edit started in the background. Progress is reported while it runs.",
+    "fastasyncworldedit.async.busy": "FastAsyncWorldEdit: You already have a background edit running. Wait for it to finish.",
+    "fastasyncworldedit.async.progress": "FastAsyncWorldEdit: Background edit processed {0} of about {1} blocks.",
+    "fastasyncworldedit.async.finished": "FastAsyncWorldEdit: Background edit finished. Applied {0} blocks, skipped {1}.",
+    "fastasyncworldedit.async.failed": "FastAsyncWorldEdit: Background edit failed or was rejected. See the messages above or the server log.",
+    "fastasyncworldedit.async.cancelled": "FastAsyncWorldEdit: Background edit was cancelled. Blocks not yet applied were dropped.",
+    "fastasyncworldedit.async.no-history": "FastAsyncWorldEdit: This edit is too large and will not be added to undo history."
 }

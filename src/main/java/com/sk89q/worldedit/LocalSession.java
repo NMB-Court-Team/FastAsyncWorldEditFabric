@@ -278,11 +278,17 @@ public class LocalSession {
         --historyPointer;
         if (historyPointer >= 0) {
             EditSession editSession = Iterables.get(history, historyPointer);
+            net.astrorbits.fawe.async.AsyncEditJob asyncJob = net.astrorbits.fawe.async.AsyncEditJob.getCurrent();
+            World targetWorld = asyncJob != null ? asyncJob.getWorld() : editSession.getWorld();
             try (EditSession newEditSession =
                      WorldEdit.getInstance().newEditSessionBuilder()
-                         .world(editSession.getWorld()).blockBag(newBlockBag).actor(actor)
+                         .world(targetWorld).blockBag(newBlockBag).actor(actor)
                          .build()) {
                 prepareEditingExtents(newEditSession, actor);
+                if (asyncJob != null) {
+                    newEditSession.disableBlockBatching();
+                    newEditSession.setReorderMode(EditSession.ReorderMode.NONE);
+                }
                 editSession.undo(newEditSession);
             }
             return editSession;
@@ -290,6 +296,27 @@ public class LocalSession {
             historyPointer = 0;
             return null;
         }
+    }
+
+    /**
+     * 查询一次撤销或重做预计影响的方块数。
+     *
+     * @param redo 为 true 时查询重做，为 false 时查询撤销
+     * @return 预计影响的方块数，没有对应历史时为 0
+     */
+    public long getHistorySizeForAsync(boolean redo) {
+        int index = redo ? historyPointer : historyPointer - 1;
+        if (index < 0 || index >= history.size()) {
+            return 0L;
+        }
+        int current = 0;
+        for (EditSession editSession : history) {
+            if (current == index) {
+                return editSession.size();
+            }
+            current++;
+        }
+        return 0L;
     }
 
     /**
@@ -303,11 +330,17 @@ public class LocalSession {
         checkNotNull(actor);
         if (historyPointer < history.size()) {
             EditSession editSession = Iterables.get(history, historyPointer);
+            net.astrorbits.fawe.async.AsyncEditJob asyncJob = net.astrorbits.fawe.async.AsyncEditJob.getCurrent();
+            World targetWorld = asyncJob != null ? asyncJob.getWorld() : editSession.getWorld();
             try (EditSession newEditSession =
                      WorldEdit.getInstance().newEditSessionBuilder()
-                         .world(editSession.getWorld()).blockBag(newBlockBag).actor(actor)
+                         .world(targetWorld).blockBag(newBlockBag).actor(actor)
                          .build()) {
                 prepareEditingExtents(newEditSession, actor);
+                if (asyncJob != null) {
+                    newEditSession.disableBlockBatching();
+                    newEditSession.setReorderMode(EditSession.ReorderMode.NONE);
+                }
                 editSession.redo(newEditSession);
             }
             ++historyPointer;
@@ -1157,7 +1190,10 @@ public class LocalSession {
         checkNotNull(actor);
 
         World world = null;
-        if (hasWorldOverride()) {
+        net.astrorbits.fawe.async.AsyncEditJob asyncJob = net.astrorbits.fawe.async.AsyncEditJob.getCurrent();
+        if (asyncJob != null) {
+            world = asyncJob.getWorld();
+        } else if (hasWorldOverride()) {
             world = getWorldOverride();
         } else if (actor instanceof Locatable locatable && locatable.getExtent() instanceof World actorWorld) {
             world = actorWorld;
@@ -1179,6 +1215,10 @@ public class LocalSession {
 
         editSession.setMask(mask);
         prepareEditingExtents(editSession, actor);
+        if (asyncJob != null) {
+            editSession.disableBlockBatching();
+            editSession.setReorderMode(EditSession.ReorderMode.NONE);
+        }
 
         return editSession;
     }

@@ -514,5 +514,12 @@
   "fastasyncworldedit.pattern.biome.unknown": "未知的生物群系：{0}。",
   "fastasyncworldedit.pattern.noise.pattern-required": "噪声模式需要模式列表。",
   "fastasyncworldedit.pattern.clipboard.empty": "剪贴板是空的。",
-  "fastasyncworldedit.mask.angle.mixed-units": "角度边界必须同时使用度数或同时使用斜率。"
+  "fastasyncworldedit.mask.angle.mixed-units": "角度边界必须同时使用度数或同时使用斜率。",
+  "fastasyncworldedit.async.started": "FastAsyncWorldEdit：大规模编辑已在后台开始，执行期间会显示进度。",
+  "fastasyncworldedit.async.busy": "FastAsyncWorldEdit：你已有一个后台编辑正在执行，请等它结束。",
+  "fastasyncworldedit.async.progress": "FastAsyncWorldEdit：后台编辑已处理{0}个方块，预计约{1}个。",
+  "fastasyncworldedit.async.finished": "FastAsyncWorldEdit：后台编辑完成，已写入{0}个方块，跳过{1}个。",
+  "fastasyncworldedit.async.failed": "FastAsyncWorldEdit：后台编辑失败或被拒绝，请查看上方消息或服务器日志。",
+  "fastasyncworldedit.async.cancelled": "FastAsyncWorldEdit：后台编辑已取消，尚未写入的方块已丢弃。",
+  "fastasyncworldedit.async.no-history": "FastAsyncWorldEdit：本次编辑规模过大，不会记入撤销历史。"
 }

@@ -106,7 +106,12 @@ public final class CoreMcCommandSender extends AbstractNonPlayerActor {
     }
 
     private void sendMessage(net.minecraft.network.chat.Component textComponent) {
-        this.sender.sendSystemMessage(textComponent);
+        var server = this.sender.getServer();
+        if (server != null && !server.isSameThread()) {
+            server.execute(() -> this.sender.sendSystemMessage(textComponent));
+        } else {
+            this.sender.sendSystemMessage(textComponent);
+        }
     }
 
     @Override

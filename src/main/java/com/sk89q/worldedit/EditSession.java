@@ -259,7 +259,11 @@ public class EditSession implements Extent, AutoCloseable {
 
         this.world = world;
         this.actor = actor;
-        this.changeSet = net.astrorbits.fawe.history.DiskHistories.open(world, actor);
+        net.astrorbits.fawe.async.AsyncEditJob asyncJob = net.astrorbits.fawe.async.AsyncEditJob.getCurrent();
+        boolean asyncHistoryDisabled = asyncJob != null && asyncJob.isHistoryDisabled();
+        this.changeSet = asyncHistoryDisabled
+            ? net.astrorbits.fawe.history.DiskHistories.open(null, actor)
+            : net.astrorbits.fawe.history.DiskHistories.open(world, actor);
 
         if (world != null) {
             EditSessionEvent event = new EditSessionEvent(world, actor, maxBlocks, null);
@@ -300,7 +304,7 @@ public class EditSession implements Extent, AutoCloseable {
 
             // These extents can be skipped by calling smartSetBlock()
             // history 关闭时不包 ChangeSet，这次编辑不进入撤销栈。
-            if (net.astrorbits.fawe.internal.FaweHistory.record()) {
+            if (net.astrorbits.fawe.internal.FaweHistory.record() && !asyncHistoryDisabled) {
                 extent = traceIfNeeded(changeSetExtent = new ChangeSetExtent(extent, changeSet));
             }
             extent = traceIfNeeded(maskingExtent = new MaskingExtent(extent, Masks.alwaysTrue()));
@@ -679,6 +683,21 @@ public class EditSession implements Extent, AutoCloseable {
             chunkBatchingExtent.setEnabled(false);
             assert batchingExtent != null : "same nullness as chunkBatchingExtent";
             batchingExtent.setEnabled(true);
+        }
+    }
+
+    /**
+     * 关闭方块和区块的批处理缓存。
+     *
+     * 关闭后每次 setBlock 直接进入下层范围，不再先写进内存里的 BlockMap。
+     * 应在会话开始写入前调用，并且不改变重排模式。
+     */
+    public void disableBlockBatching() {
+        if (batchingExtent != null) {
+            batchingExtent.setEnabled(false);
+        }
+        if (chunkBatchingExtent != null) {
+            chunkBatchingExtent.setEnabled(false);
         }
     }
 

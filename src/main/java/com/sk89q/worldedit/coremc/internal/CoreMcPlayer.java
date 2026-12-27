@@ -146,11 +146,13 @@ public class CoreMcPlayer extends AbstractPlayerActor {
     @Override
     @Deprecated
     public void printRaw(String msg) {
-        for (String part : msg.split("\n", 0)) {
-            this.player.sendSystemMessage(
-                net.minecraft.network.chat.Component.literal(part)
-            );
-        }
+        runOnMain(() -> {
+            for (String part : msg.split("\n", 0)) {
+                this.player.sendSystemMessage(
+                    net.minecraft.network.chat.Component.literal(part)
+                );
+            }
+        });
     }
 
     @Override
@@ -173,19 +175,33 @@ public class CoreMcPlayer extends AbstractPlayerActor {
 
     @Override
     public void print(Component component) {
-        this.player.sendSystemMessage(ComponentConverter.Serializer.fromJson(
-            GsonComponentSerializer.INSTANCE.serialize(WorldEditText.format(component, getLocale())),
-            player.registryAccess()
-        ));
+        runOnMain(() -> {
+            this.player.sendSystemMessage(ComponentConverter.Serializer.fromJson(
+                GsonComponentSerializer.INSTANCE.serialize(WorldEditText.format(component, getLocale())),
+                player.registryAccess()
+            ));
+        });
+    }
+
+    private void runOnMain(Runnable task) {
+        ServerLevel level = this.player.level();
+        var server = level.getServer();
+        if (server != null && !server.isSameThread()) {
+            server.execute(task);
+        } else {
+            task.run();
+        }
     }
 
     private void sendColorized(String msg, ChatFormatting formatting) {
-        for (String part : msg.split("\n", 0)) {
-            this.player.sendSystemMessage(
-                net.minecraft.network.chat.Component.literal(part)
-                    .withStyle(style -> style.withColor(formatting))
-            );
-        }
+        runOnMain(() -> {
+            for (String part : msg.split("\n", 0)) {
+                this.player.sendSystemMessage(
+                    net.minecraft.network.chat.Component.literal(part)
+                        .withStyle(style -> style.withColor(formatting))
+                );
+            }
+        });
     }
 
     @Override

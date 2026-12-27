@@ -2,6 +2,7 @@ package net.astrorbits.fawe
 
 import com.sk89q.worldedit.fabric.internal.FabricWorldEdit
 import com.sk89q.worldedit.extent.clipboard.io.share.ClipboardShareDestinations
+import net.astrorbits.fawe.async.AsyncEditManager
 import net.astrorbits.fawe.config.FaweConfig
 import net.astrorbits.fawe.history.DiskHistories
 import net.astrorbits.fawe.net.ArkitektonikaShare
@@ -24,6 +25,7 @@ object FastAsyncWorldEditMain : ModInitializer {
         DiskHistories.purgeExpired()
         ClipboardShareDestinations.registerClipboardShareDestination(ArkitektonikaShare)
         RegionEditGuards.loadEntrypoints()
+        AsyncEditManager.start()
         ChunkWriteQueue.start()
         FabricWorldEdit().onInitialize()
         FaweEditSessions.register()

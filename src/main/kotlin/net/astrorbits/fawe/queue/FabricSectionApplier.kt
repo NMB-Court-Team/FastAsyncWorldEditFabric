@@ -50,10 +50,20 @@ object FabricSectionApplier {
         val touchedSections = BitSet()
         val lightChecks = ArrayList<BlockPos>()
         for (change in changes) {
+            val pending = change.pending
+            if (pending != null && pending.isDone()) {
+                continue
+            }
+            if (pending != null && pending.listener?.isCancelled() == true) {
+                pending.complete(false, change.x, change.y, change.z)
+                continue
+            }
             if (level.isOutsideBuildHeight(change.y)) {
+                pending?.complete(false, change.x, change.y, change.z)
                 continue
             }
             if (!RegionEditGuards.allows(snapshot.world, change.x, change.y, change.z, change.actor)) {
+                pending?.complete(false, change.x, change.y, change.z)
                 continue
             }
             val state = change.vanilla ?: FabricWorldEdit.getPlatform().adapter.toNativeBlockState(change.fallback)
@@ -66,6 +76,7 @@ object FabricSectionApplier {
             val previous = section.setBlockState(localX, localY, localZ, state, false)
             val nbt = change.nbt
             if (previous == state && nbt == null) {
+                pending?.complete(false, change.x, change.y, change.z)
                 continue
             }
             touchedSections.set(sectionIndex)
@@ -79,6 +90,7 @@ object FabricSectionApplier {
             if (nbt != null) {
                 loadBlockEntity(level, chunk, change.x, change.y, change.z, state, nbt)
             }
+            pending?.complete(true, change.x, change.y, change.z)
         }
         if (touchedSections.isEmpty) {
             return

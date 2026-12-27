@@ -33,6 +33,12 @@ import java.nio.file.Path
  * @property arkitektonikaDownload 下载链接模板，`{key}` 会换成下载密钥。
  * @property arkitektonikaDelete 删除链接模板，`{key}` 会换成删除密钥。
  * @property schematicDownloadHosts `//schem load` 允许下载的 https 主机名。
+ * @property asyncEdits 为 true 时，超过阈值的写入命令在后台线程执行，每个 tick 提交一部分。
+ * @property asyncThreshold 一次编辑预计影响的方块数超过它才转为后台执行，0 表示全部转为后台执行。
+ * @property asyncTickBudget 后台编辑每个 tick 最多提交的方块数。
+ * @property asyncTickBudgetMillis 主线程服务后台编辑读取请求的时间预算，单位是毫秒。
+ * @property asyncChunkMemory 一次后台编辑最多暂存的方块改动数，超过时后台任务等待主线程提交。
+ * @property asyncHistoryMaxBlocks 后台编辑记录历史的最大方块数，超过时不记录历史。
  */
 object FaweConfig {
     private val gson = GsonBuilder().setPrettyPrinting().create()
@@ -79,6 +85,24 @@ object FaweConfig {
 
     val schematicDownloadHosts: List<String>
         get() = loaded.schematicDownloadHosts.toList()
+
+    val asyncEdits: Boolean
+        get() = loaded.asyncEdits
+
+    val asyncThreshold: Int
+        get() = loaded.asyncThreshold
+
+    val asyncTickBudget: Int
+        get() = loaded.asyncTickBudget
+
+    val asyncTickBudgetMillis: Int
+        get() = loaded.asyncTickBudgetMillis
+
+    val asyncChunkMemory: Int
+        get() = loaded.asyncChunkMemory
+
+    val asyncHistoryMaxBlocks: Long
+        get() = loaded.asyncHistoryMaxBlocks
 
     /**
      * 已加载的限额组。键是组名，`default` 一定存在。
@@ -169,6 +193,12 @@ object FaweConfig {
         json.optionalString("arkitektonikaDownload")?.let { stored.arkitektonikaDownload = it }
         json.optionalString("arkitektonikaDelete")?.let { stored.arkitektonikaDelete = it }
         json.optionalStringList("schematicDownloadHosts")?.let { stored.schematicDownloadHosts = ArrayList(it) }
+        json.optionalBoolean("asyncEdits")?.let { stored.asyncEdits = it }
+        json.optionalInt("asyncThreshold")?.let { stored.asyncThreshold = it }
+        json.optionalInt("asyncTickBudget")?.let { stored.asyncTickBudget = it }
+        json.optionalInt("asyncTickBudgetMillis")?.let { stored.asyncTickBudgetMillis = it }
+        json.optionalInt("asyncChunkMemory")?.let { stored.asyncChunkMemory = it }
+        json.optionalLong("asyncHistoryMaxBlocks")?.let { stored.asyncHistoryMaxBlocks = it }
         val limitsJson = json.get("limits")
         if (limitsJson != null && limitsJson.isJsonObject) {
             stored.limits = normalizeLimits(limitsJson.asJsonObject)
@@ -210,7 +240,7 @@ object FaweConfig {
      * @property maxHistoryMb 一名玩家的历史文件体积上限，单位是 MiB。-1 表示不限制。
      */
     class LimitGroup {
-        var maxChanges: Long = 50_000_000
+        var maxChanges: Long = -1
         var maxChecks: Long = 50_000_000
         var maxFails: Int = 50_000_000
         var maxIterations: Int = 1000
@@ -259,6 +289,12 @@ object FaweConfig {
             "schem.intellectualsites.com",
         )
         var limits: LinkedHashMap<String, LimitGroup> = linkedMapOf("default" to LimitGroup())
+        var asyncEdits: Boolean = true
+        var asyncThreshold: Int = 10_000
+        var asyncTickBudget: Int = 100_000
+        var asyncTickBudgetMillis: Int = 25
+        var asyncChunkMemory: Int = 500_000
+        var asyncHistoryMaxBlocks: Long = 10_000_000
 
         /**
          * 复制已经解析好的限额组。空白组名和 null 会被丢掉，并且保证存在 `default`。
@@ -295,6 +331,12 @@ object FaweConfig {
             if (!copy.limits.containsKey("default")) {
                 copy.limits["default"] = LimitGroup()
             }
+            copy.asyncEdits = asyncEdits
+            copy.asyncThreshold = asyncThreshold.coerceAtLeast(0)
+            copy.asyncTickBudget = asyncTickBudget.coerceAtLeast(1)
+            copy.asyncTickBudgetMillis = asyncTickBudgetMillis.coerceAtLeast(1)
+            copy.asyncChunkMemory = asyncChunkMemory.coerceAtLeast(0)
+            copy.asyncHistoryMaxBlocks = asyncHistoryMaxBlocks.coerceAtLeast(0)
             return copy
         }
 
@@ -311,6 +353,12 @@ object FaweConfig {
                 arkitektonikaDownload == other.arkitektonikaDownload &&
                 arkitektonikaDelete == other.arkitektonikaDelete &&
                 schematicDownloadHosts == other.schematicDownloadHosts &&
+                asyncEdits == other.asyncEdits &&
+                asyncThreshold == other.asyncThreshold &&
+                asyncTickBudget == other.asyncTickBudget &&
+                asyncTickBudgetMillis == other.asyncTickBudgetMillis &&
+                asyncChunkMemory == other.asyncChunkMemory &&
+                asyncHistoryMaxBlocks == other.asyncHistoryMaxBlocks &&
                 limitsSame(limits, other.limits)
         }
     }
@@ -330,6 +378,8 @@ object FaweConfig {
     }
 
     private fun JsonObject.optionalInt(name: String): Int? = number(name)?.asInt
+
+    private fun JsonObject.optionalLong(name: String): Long? = number(name)?.asLong
 
     private fun JsonObject.optionalBoolean(name: String): Boolean? {
         val value = get(name) ?: return null

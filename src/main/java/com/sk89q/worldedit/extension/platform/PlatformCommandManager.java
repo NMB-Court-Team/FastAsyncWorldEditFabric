@@ -28,6 +28,8 @@ import com.sk89q.worldedit.LocalConfiguration;
 import com.sk89q.worldedit.LocalSession;
 import com.sk89q.worldedit.MissingWorldException;
 import com.sk89q.worldedit.WorldEdit;
+import net.astrorbits.fawe.async.AsyncEditJob;
+import net.astrorbits.fawe.async.AsyncEditManager;
 import com.sk89q.worldedit.command.ApplyBrushCommands;
 import com.sk89q.worldedit.command.BiomeCommands;
 import com.sk89q.worldedit.command.BiomeCommandsRegistration;
@@ -275,6 +277,10 @@ public final class PlatformCommandManager {
                 return context.injectedValue(Key.of(Actor.class))
                     .map(actor -> {
                         try {
+                            AsyncEditJob asyncJob = AsyncEditJob.getCurrent();
+                            if (asyncJob != null) {
+                                return asyncJob.getWorld();
+                            }
                             if (localSession.hasWorldOverride()) {
                                 return localSession.getWorldOverride();
                             } else if (actor instanceof Locatable locatable && locatable.getExtent() instanceof World world) {
@@ -505,15 +511,55 @@ public final class PlatformCommandManager {
             return;
         }
 
+        if (AsyncEditManager.tryDispatch(this, event, splitArgs)) {
+            event.setCancelled(true);
+            return;
+        }
+
         Request.runWithRequest(() -> executeCommand(event, splitArgs));
     }
 
+    /**
+     * 取出一个行为主体的本地会话，供后台编辑任务使用。
+     */
+    public LocalSession getSessionForAsync(Actor actor) {
+        return worldEdit.getSessionManager().get(actor);
+    }
+
+    /**
+     * 在服务器线程为后台编辑任务创建代理主体。
+     */
+    public Actor createProxyActorForAsync(Actor actor) {
+        return platformManager.createProxyActor(actor);
+    }
+
+    /**
+     * 在后台线程执行一次已经拦截下来的命令。
+     */
+    public void executeAsyncJob(AsyncEditJob job) {
+        CommandEvent event = new CommandEvent(job.getActor(), job.getRawArguments());
+        executeCommand(event, job.getSplitArgs(), job);
+    }
+
     private void executeCommand(CommandEvent event, String[] splitArgs) {
-        Actor actor = platformManager.createProxyActor(event.getActor());
-        LocalSession session = worldEdit.getSessionManager().get(actor);
-        Request.request().setSession(session);
-        if (actor instanceof Entity entity && entity.getExtent() instanceof World world) {
-            Request.request().setWorld(world);
+        executeCommand(event, splitArgs, null);
+    }
+
+    private void executeCommand(CommandEvent event, String[] splitArgs, AsyncEditJob job) {
+        Actor actor;
+        LocalSession session;
+        if (job != null) {
+            actor = job.getCommandActor();
+            session = job.getSession();
+            Request.request().setSession(session);
+            Request.request().setWorld(job.getWorld());
+        } else {
+            actor = platformManager.createProxyActor(event.getActor());
+            session = worldEdit.getSessionManager().get(actor);
+            Request.request().setSession(session);
+            if (actor instanceof Entity entity && entity.getExtent() instanceof World world) {
+                Request.request().setWorld(world);
+            }
         }
         LocalConfiguration config = worldEdit.getConfiguration();
 
@@ -537,23 +583,28 @@ public final class PlatformCommandManager {
 
                     if (editSessionOpt.isPresent()) {
                         EditSession editSession = editSessionOpt.get();
-                        session.remember(editSession);
-                        editSession.close();
+                        if (job != null) {
+                            job.attachEditSession(editSession);
+                            editSession.close();
+                        } else {
+                            session.remember(editSession);
+                            editSession.close();
 
-                        if (config.profile) {
-                            long time = System.currentTimeMillis() - start;
-                            double timeS = (time / 1000.0);
-                            int changed = editSession.getBlockChangeCount();
-                            double throughput = timeS == 0 ? changed : changed / timeS;
-                            actor.printDebug(TranslatableComponent.of(
-                                "worldedit.command.time-elapsed",
-                                TextComponent.of(timeS),
-                                TextComponent.of(changed),
-                                TextComponent.of(Math.round(throughput))
-                            ));
+                            if (config.profile) {
+                                long time = System.currentTimeMillis() - start;
+                                double timeS = (time / 1000.0);
+                                int changed = editSession.getBlockChangeCount();
+                                double throughput = timeS == 0 ? changed : changed / timeS;
+                                actor.printDebug(TranslatableComponent.of(
+                                    "worldedit.command.time-elapsed",
+                                    TextComponent.of(timeS),
+                                    TextComponent.of(changed),
+                                    TextComponent.of(Math.round(throughput))
+                                ));
+                            }
+
+                            worldEdit.flushBlockBag(actor, editSession);
                         }
-
-                        worldEdit.flushBlockBag(actor, editSession);
                     }
                 }
             } catch (Throwable t) {
@@ -568,12 +619,18 @@ public final class PlatformCommandManager {
                 throw t;
             }
         } catch (ConditionFailedException e) {
+            if (job != null) {
+                job.setFailed(true);
+            }
             if (e.getCondition() instanceof PermissionCondition) {
                 actor.printError(TranslatableComponent.of("worldedit.command.permissions"));
             } else {
                 actor.print(e.getRichMessage());
             }
         } catch (UsageException e) {
+            if (job != null) {
+                job.setFailed(true);
+            }
             actor.print(TextComponent.builder("")
                 .color(TextColor.RED)
                 .append(e.getRichMessage())
@@ -586,10 +643,19 @@ public final class PlatformCommandManager {
                 );
             }
         } catch (CommandExecutionException e) {
+            if (job != null) {
+                job.setFailed(true);
+            }
             handleUnknownException(actor, e.getCause());
         } catch (CommandException e) {
+            if (job != null) {
+                job.setFailed(true);
+            }
             actor.printError(e.getRichMessage());
         } catch (Throwable t) {
+            if (job != null) {
+                job.setFailed(true);
+            }
             handleUnknownException(actor, t);
         }
 

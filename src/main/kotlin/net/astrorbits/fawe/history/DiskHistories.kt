@@ -29,10 +29,12 @@ import org.enginehub.linbus.format.snbt.LinStringIO
 import org.enginehub.linbus.stream.LinBinaryIO
 import org.enginehub.linbus.tree.LinCompoundTag
 import org.enginehub.linbus.tree.LinRootEntry
+import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.io.FileInputStream
 import java.io.RandomAccessFile
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -50,6 +52,9 @@ import kotlin.io.path.isDirectory
  * 方块状态以不带 NBT 的文本保存，方块实体和实体的 NBT 单独用二进制 NBT 保存。
  * 没有变更的文件会在关闭时删除。
  */
+private const val WRITE_BUFFER_BYTES: Int = 64 * 1024
+private const val READ_BUFFER_BYTES: Int = 64 * 1024
+
 object DiskHistories {
     const val HEADER_BYTES: Int = 128
     private const val MAGIC: Int = 0x46415748
@@ -380,6 +385,11 @@ class DiskChangeSet : ChangeSet {
     private var flushed = false
     private var storedWorldName: String = ""
     private var storedActor: Actor? = null
+    private val recordBuffer = ByteArrayOutputStream(WRITE_BUFFER_BYTES)
+    private val recordData = DataOutputStream(recordBuffer)
+    private val payloadBuffer = ByteArrayOutputStream(256)
+    private val payloadData = DataOutputStream(payloadBuffer)
+    private var flushedRecordBytes = 0L
 
     constructor(world: World, actor: Actor?) {
         createdAt = System.currentTimeMillis()
@@ -439,6 +449,7 @@ class DiskChangeSet : ChangeSet {
             flushed = true
             return
         }
+        flushRecordBuffer(open)
         val indexOffset = open.filePointer
         open.writeInt(offsets.size)
         for (index in 0 until offsets.size) {
@@ -457,13 +468,33 @@ class DiskChangeSet : ChangeSet {
             return
         }
         val open = file ?: return
-        val payload = encode(change) ?: return
-        val offset = open.filePointer
-        open.writeByte(payload.first)
-        open.writeInt(payload.second.size)
-        open.write(payload.second)
+        payloadBuffer.reset()
+        val type = encodeInto(change) ?: return
+        val offset = DiskHistories.HEADER_BYTES.toLong() + flushedRecordBytes + recordBuffer.size()
+        recordData.writeByte(type)
+        recordData.writeInt(payloadBuffer.size())
+        recordData.write(payloadBuffer.toByteArray())
         offsets.add(offset)
         count++
+        if (recordBuffer.size() >= WRITE_BUFFER_BYTES) {
+            flushRecordBuffer(open)
+        }
+    }
+
+    /**
+     * 把内存里的记录缓冲追加到历史文件的数据区。
+     *
+     * @param open 正在写入的历史文件。
+     */
+    private fun flushRecordBuffer(open: RandomAccessFile) {
+        if (recordBuffer.size() == 0) {
+            return
+        }
+        val bytes = recordBuffer.toByteArray()
+        open.seek(DiskHistories.HEADER_BYTES.toLong() + flushedRecordBytes)
+        open.write(bytes)
+        flushedRecordBytes += bytes.size
+        recordBuffer.reset()
     }
 
     override fun isRecordingChanges(): Boolean = recording
@@ -490,6 +521,7 @@ class DiskChangeSet : ChangeSet {
             return ArrayList()
         }
         val changes = ArrayList<Change>(count)
+        var recordCount = 0
         RandomAccessFile(path.toFile(), "r").use { open ->
             open.seek(54)
             val storedCount = open.readInt()
@@ -498,26 +530,32 @@ class DiskChangeSet : ChangeSet {
                 return changes
             }
             open.seek(indexOffset)
-            val indexCount = open.readInt()
-            val positions = LongArray(indexCount)
-            for (index in 0 until indexCount) {
-                positions[index] = open.readLong()
-            }
-            for (position in positions) {
-                open.seek(position)
-                val type = open.readUnsignedByte()
-                val length = open.readInt()
+            recordCount = open.readInt()
+        }
+        if (recordCount <= 0) {
+            return changes
+        }
+        DataInputStream(BufferedInputStream(FileInputStream(path.toFile()), READ_BUFFER_BYTES)).use { input ->
+            input.skipNBytes(DiskHistories.HEADER_BYTES.toLong())
+            for (index in 0 until recordCount) {
+                val type = input.readUnsignedByte()
+                val length = input.readInt()
                 val bytes = ByteArray(length)
-                open.readFully(bytes)
+                input.readFully(bytes)
                 decode(type, bytes, version)?.let { changes.add(it) }
             }
         }
         return changes
     }
 
-    private fun encode(change: Change): Pair<Int, ByteArray>? {
-        val output = ByteArrayOutputStream()
-        val data = DataOutputStream(output)
+    /**
+     * 把一条变更编码到可复用的负载缓冲里。
+     *
+     * @param change 要记录的变更。
+     * @return 记录类型；不支持的变更返回 null。
+     */
+    private fun encodeInto(change: Change): Int? {
+        val data = payloadData
         when (change) {
             is BlockChange -> {
                 include(change.position)
@@ -526,7 +564,7 @@ class DiskChangeSet : ChangeSet {
                 data.writeInt(change.position.z())
                 data.writeBlock(change.previous)
                 data.writeBlock(change.current)
-                return DiskHistories.BLOCK to output.toByteArray()
+                return DiskHistories.BLOCK
             }
             is BiomeChange3D -> {
                 include(change.position)
@@ -535,7 +573,7 @@ class DiskChangeSet : ChangeSet {
                 data.writeInt(change.position.z())
                 data.writeText(change.previous.id())
                 data.writeText(change.current.id())
-                return DiskHistories.BIOME to output.toByteArray()
+                return DiskHistories.BIOME
             }
             is BiomeChange -> {
                 val position = change.position.toBlockVector3()
@@ -545,15 +583,15 @@ class DiskChangeSet : ChangeSet {
                 data.writeInt(position.z())
                 data.writeText(change.previous.id())
                 data.writeText(change.current.id())
-                return DiskHistories.BIOME to output.toByteArray()
+                return DiskHistories.BIOME
             }
             is EntityCreate -> {
                 data.writeEntity(change)
-                return DiskHistories.ENTITY_CREATE to output.toByteArray()
+                return DiskHistories.ENTITY_CREATE
             }
             is EntityRemove -> {
                 data.writeEntity(change)
-                return DiskHistories.ENTITY_REMOVE to output.toByteArray()
+                return DiskHistories.ENTITY_REMOVE
             }
             else -> return null
         }
