@@ -102,8 +102,6 @@ internal class AsyncEditJob(
         editSession = session
     }
 
-    fun processed(): Long = applied.get() + dropped.get()
-
     fun cancel() {
         cancelled = true
     }

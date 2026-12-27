@@ -95,7 +95,9 @@ public class ChangeSetExtent extends AbstractDelegateExtent {
     public <B extends BlockStateHolder<B>> boolean setBlock(BlockVector3 location, B block) throws WorldEditException {
         if (enabled) {
             BaseBlock previous = getFullBlock(location);
-            changeSet.add(new BlockChange(location, previous, block));
+            if (!previous.equals(block)) {
+                changeSet.add(new BlockChange(location, previous, block));
+            }
         }
         return super.setBlock(location, block);
     }

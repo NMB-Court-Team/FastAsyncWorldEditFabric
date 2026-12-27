@@ -28,6 +28,7 @@ import com.sk89q.worldedit.LocalConfiguration;
 import com.sk89q.worldedit.LocalSession;
 import com.sk89q.worldedit.MissingWorldException;
 import com.sk89q.worldedit.WorldEdit;
+import net.astrorbits.fawe.async.AsyncEditCancelledException;
 import net.astrorbits.fawe.async.AsyncEditJob;
 import net.astrorbits.fawe.async.AsyncEditManager;
 import com.sk89q.worldedit.command.ApplyBrushCommands;
@@ -643,15 +644,19 @@ public final class PlatformCommandManager {
                 );
             }
         } catch (CommandExecutionException e) {
-            if (job != null) {
-                job.setFailed(true);
+            if (!(e.getCause() instanceof AsyncEditCancelledException)) {
+                if (job != null) {
+                    job.setFailed(true);
+                }
+                handleUnknownException(actor, e.getCause());
             }
-            handleUnknownException(actor, e.getCause());
         } catch (CommandException e) {
             if (job != null) {
                 job.setFailed(true);
             }
             actor.printError(e.getRichMessage());
+        } catch (AsyncEditCancelledException e) {
+            // 后台任务取消或服务器停止时由 AsyncEditManager 统一收尾，不按命令错误记录。
         } catch (Throwable t) {
             if (job != null) {
                 job.setFailed(true);

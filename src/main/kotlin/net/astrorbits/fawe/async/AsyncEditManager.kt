@@ -223,7 +223,7 @@ object AsyncEditManager {
                     TranslatableComponent.of(
                         "fastasyncworldedit.async.finished",
                         TextComponent.of(job.applied.get()),
-                        TextComponent.of(job.dropped.get()),
+                        TextComponent.of(job.computed.get() - job.applied.get()),
                     ),
                 )
             }
@@ -318,7 +318,7 @@ object AsyncEditManager {
             val jobs = synchronized(lock) { busy.values.toList() }
             for (job in jobs) {
                 if (!job.cancelled && !job.finished) {
-                    val progress = job.processed()
+                    val progress = job.computed.get()
                     if (progress > job.lastProgressPrinted) {
                         job.lastProgressPrinted = progress
                         job.proxyActor.print(

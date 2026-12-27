@@ -3,7 +3,6 @@ package net.astrorbits.fawe.queue
 import com.sk89q.worldedit.coremc.internal.CoreMcLoggingProblemReporter
 import com.sk89q.worldedit.coremc.internal.NBTConverter
 import com.sk89q.worldedit.fabric.internal.FabricWorldEdit
-import net.astrorbits.fawe.guard.RegionEditGuards
 import net.minecraft.core.BlockPos
 import net.minecraft.core.SectionPos
 import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket
@@ -22,7 +21,7 @@ import java.util.BitSet
  * 在服务器线程把一个区块的变更写入 [LevelChunk] 的区段。
  *
  * 不走 `LevelChunk.setBlockState`，因此不会对每个方块触发邻居更新、放置回调或形状更新。
- * 高度图、方块实体和天空光来源仍按这个区块里实际改过的方块补齐。
+ * 高度图和方块实体仍按这个区块里实际改过的方块补齐；这个区块有方块状态变化时，天空光来源在区块写完后整块重算一次。
  * 方块状态没变但带有 NBT 时，把标签载入方块实体，不重算高度图和光照。这个状态会带方块实体而实体还不在区块里时，先建一个再载入。
  * 光照属性变了的位置在这个区块的方块全部写完后逐个交给光照引擎的 `checkBlock`，天光和方块光由光照线程在之后更新，变亮和变暗都生效。
  * 区段里有方块状态变化，或变更带有 NBT 时，向正在跟踪该区块的玩家发一个区块包：没有位置需要检查光照时立刻发，有则等这个区块的光照任务结束后再发。
@@ -46,7 +45,8 @@ object FabricSectionApplier {
             return
         }
         val chunk = level.getChunk(snapshot.chunkX, snapshot.chunkZ)
-        val emptyBefore = HashMap<Int, Boolean>()
+        val emptyBefore = BooleanArray(chunk.sectionsCount)
+        val emptyTracked = BooleanArray(chunk.sectionsCount)
         val touchedSections = BitSet()
         val lightChecks = ArrayList<BlockPos>()
         for (change in changes) {
@@ -62,14 +62,13 @@ object FabricSectionApplier {
                 pending?.complete(false, change.x, change.y, change.z)
                 continue
             }
-            if (!RegionEditGuards.allows(snapshot.world, change.x, change.y, change.z, change.actor)) {
-                pending?.complete(false, change.x, change.y, change.z)
-                continue
-            }
             val state = change.vanilla ?: FabricWorldEdit.getPlatform().adapter.toNativeBlockState(change.fallback)
             val sectionIndex = chunk.getSectionIndex(change.y)
             val section = chunk.getSection(sectionIndex)
-            emptyBefore.putIfAbsent(sectionIndex, section.hasOnlyAir())
+            if (!emptyTracked[sectionIndex]) {
+                emptyTracked[sectionIndex] = true
+                emptyBefore[sectionIndex] = section.hasOnlyAir()
+            }
             val localX = change.x and 15
             val localY = change.y and 15
             val localZ = change.z and 15
@@ -95,6 +94,7 @@ object FabricSectionApplier {
         if (touchedSections.isEmpty) {
             return
         }
+        chunk.getSkyLightSources().fillFrom(chunk)
         updateSectionEmptiness(level, chunk, emptyBefore, touchedSections)
         chunk.markUnsaved()
         relightAndSend(level, chunk, lightChecks)
@@ -123,7 +123,6 @@ object FabricSectionApplier {
                 chunk.setBlockEntity(created)
             }
         }
-        chunk.getSkyLightSources().update(chunk, localX, y, localZ)
     }
 
     /**
@@ -188,13 +187,13 @@ object FabricSectionApplier {
     private fun updateSectionEmptiness(
         level: ServerLevel,
         chunk: LevelChunk,
-        emptyBefore: Map<Int, Boolean>,
+        emptyBefore: BooleanArray,
         touchedSections: BitSet,
     ) {
         var sectionIndex = touchedSections.nextSetBit(0)
         while (sectionIndex >= 0) {
             val section = chunk.getSection(sectionIndex)
-            val wasEmpty = emptyBefore[sectionIndex] == true
+            val wasEmpty = emptyBefore[sectionIndex]
             val isEmpty = section.hasOnlyAir()
             if (wasEmpty != isEmpty) {
                 val sectionY = chunk.getSectionYFromSectionIndex(sectionIndex)

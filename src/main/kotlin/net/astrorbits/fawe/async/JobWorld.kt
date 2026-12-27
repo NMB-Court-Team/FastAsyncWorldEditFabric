@@ -26,6 +26,7 @@ import net.astrorbits.fawe.config.FaweConfig
 import net.astrorbits.fawe.guard.RegionEditGuards
 import net.astrorbits.fawe.limit.FaweLimits
 import net.astrorbits.fawe.queue.ChunkWriteQueue
+import net.minecraft.core.BlockPos
 import net.minecraft.core.SectionPos
 import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.chunk.LevelChunk
@@ -46,6 +47,8 @@ internal class JobWorld(
     private val job: AsyncEditJob,
 ) : World by real {
     private val snapshots = LinkedHashMap<Long, SectionSnapshot>()
+    private var cachedBlockPosition = Long.MIN_VALUE
+    private var cachedBlock: BaseBlock? = null
     private val adapter get() = FabricWorldEdit.getPlatform().adapter
 
     /**
@@ -53,6 +56,8 @@ internal class JobWorld(
      */
     fun clearSnapshots() {
         snapshots.clear()
+        cachedBlockPosition = Long.MIN_VALUE
+        cachedBlock = null
     }
 
     override fun getBlock(position: BlockVector3): BlockState {
@@ -69,8 +74,13 @@ internal class JobWorld(
         val x = position.x()
         val y = position.y()
         val z = position.z()
-        ChunkWriteQueue.get(real, x, y, z)?.let { return it }
-        return sectionFor(x, y, z).getFullBlock(x and 15, y and 15, z and 15)
+        val packed = BlockPos.asLong(x, y, z)
+        cachedBlock?.let { if (cachedBlockPosition == packed) return it }
+        val block = ChunkWriteQueue.get(real, x, y, z)
+            ?: sectionFor(x, y, z).getFullBlock(x and 15, y and 15, z and 15)
+        cachedBlockPosition = packed
+        cachedBlock = block
+        return block
     }
 
     override fun <T : BlockStateHolder<T>> setBlock(position: BlockVector3, block: T): Boolean =
@@ -204,8 +214,14 @@ internal class JobWorld(
         val x = position.x()
         val y = position.y()
         val z = position.z()
+        // 与当前方块相同就不必记历史、查区域守卫或排队写入。
+        if (isSameBlock(getFullBlock(position), block)) {
+            job.computed.incrementAndGet()
+            return true
+        }
         if (!RegionEditGuards.allows(real, x, y, z, job.actor)) {
             FaweLimits.recordFailure(job.actor)
+            job.computed.incrementAndGet()
             return false
         }
         val captured = ChunkWriteQueue.capture(block)
@@ -216,9 +232,31 @@ internal class JobWorld(
             }
         }
         ChunkWriteQueue.putCaptured(real, x, y, z, captured, job.actor, job)
+        cachedBlockPosition = BlockPos.asLong(x, y, z)
+        cachedBlock = captured
         job.computed.incrementAndGet()
         awaitQueueSpace()
         return true
+    }
+
+    /**
+     * 判断当前方块和目标方块是否相同。
+     *
+     * 状态注册表里的方块状态是单例，同一状态且两边都没有 NBT 时直接按引用判等，避免逐属性比较。
+     * 其余情况回退到 [BaseBlock.equals]，保持带 NBT 方块和不同状态对象的比较语义。
+     *
+     * @param current 当前位置的方块，可能带有 NBT。
+     * @param target 准备写入的目标方块。
+     * @return 两者相同时为 `true`。
+     */
+    private fun isSameBlock(current: BaseBlock, target: BlockStateHolder<*>): Boolean {
+        val targetNbt = if (target is BaseBlock) target.nbt else null
+        if (targetNbt == null && current.nbt == null &&
+            current.toImmutableState() === target.toImmutableState()
+        ) {
+            return true
+        }
+        return current.equals(target)
     }
 
     private fun awaitQueueSpace() {
@@ -246,7 +284,8 @@ internal class JobWorld(
     /**
      * 取一个区段的快照，缺失时在一次主线程任务里顺带抓取一批相邻区段。
      *
-     * 预计范围内一次抓取同一 Z 层的多个 X、Y 区段；范围外退回当前区段周围的 3×3×3 小窗口。
+     * 预计范围内一次抓取当前 Y、Z 区段层上从当前 X 开始的多个 X 区段，与区域的方块遍历顺序一致；
+     * 范围外退回当前区段周围的 3×3×3 小窗口。
      * 每批最多 [PREFETCH_SECTIONS] 个区段，避免单个主线程任务超时。
      *
      * @param x 方块的 X 坐标。
@@ -290,28 +329,11 @@ internal class JobWorld(
     private fun prefetchTargets(sx: Int, sy: Int, sz: Int): List<Triple<Int, Int, Int>> {
         val bounds = job.bounds
         if (bounds != null && bounds.containsSection(sx, sy, sz)) {
-            val minX = bounds.sectionMinX
-            val maxX = bounds.sectionMaxX
-            val minY = bounds.sectionMinY
-            val maxY = bounds.sectionMaxY
-            val xCount = maxX - minX + 1
-            val yCount = maxY - minY + 1
-            val targets = ArrayList<Triple<Int, Int, Int>>()
-            if (xCount * yCount <= PREFETCH_SECTIONS) {
-                for (tx in minX..maxX) {
-                    for (ty in minY..maxY) {
-                        targets.add(Triple(tx, ty, sz))
-                    }
-                }
-                return targets
-            }
-            val xPerTask = (PREFETCH_SECTIONS / yCount).coerceAtLeast(1)
-            val startX = sx.coerceIn(minX, maxX)
-            val endX = minOf(maxX, startX + xPerTask - 1)
+            val startX = sx.coerceIn(bounds.sectionMinX, bounds.sectionMaxX)
+            val endX = minOf(bounds.sectionMaxX, startX + PREFETCH_SECTIONS - 1)
+            val targets = ArrayList<Triple<Int, Int, Int>>(endX - startX + 1)
             for (tx in startX..endX) {
-                for (ty in minY..maxY) {
-                    targets.add(Triple(tx, ty, sz))
-                }
+                targets.add(Triple(tx, sy, sz))
             }
             return targets
         }
