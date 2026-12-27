@@ -33,7 +33,9 @@ import static com.google.common.base.Preconditions.checkNotNull;
 
 public class FutureProgressListener implements Runnable {
 
-    private static final Timer timer = new Timer();
+    // This timer is never cancelled. Its thread is a daemon so that it does not
+    // keep the JVM alive on shutdown.
+    private static final Timer timer = new Timer("WorldEdit Progress Listener", true);
     private static final int MESSAGE_DELAY = 1000; // 1 second
     private static final int MESSAGE_PERIOD = 10000; // 10 seconds
 
